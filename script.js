@@ -7,7 +7,7 @@
         const saveAsButton = document.querySelector('#ui-preset-save-button');
 
         if (originalSelect && updateButton && saveAsButton && window.SillyTavern?.getContext && !document.querySelector('#theme-manager-panel')) {
-            console.log("美化批量管理器（懒人三改） v1.0.0: 初始化...");
+            console.log("美化批量管理器（懒人三改） v1.0.1: 初始化...");
             clearInterval(initInterval);
 
             try {
@@ -1386,7 +1386,7 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                 // ---------- 手机端防崩超轻量版：聊天消息板块 (.mes) 1:1 等比抓拍引擎（严格节点/内存上限保护） ----------
                 const TRANSPARENT_1PX_GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
                 const VOID_HTML_TAGS = new Set(['AREA', 'BASE', 'BR', 'COL', 'EMBED', 'HR', 'IMG', 'INPUT', 'LINK', 'META', 'PARAM', 'SOURCE', 'TRACK', 'WBR']);
-                const SKIP_CLONE_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'VIDEO', 'AUDIO', 'OBJECT', 'EMBED', 'NOSCRIPT', 'DETAILS', 'TEXTAREA', 'SELECT', 'BUTTON']);
+                const SKIP_CLONE_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'VIDEO', 'AUDIO', 'OBJECT', 'EMBED', 'NOSCRIPT', 'TEXTAREA', 'SELECT']);
                 const SKIP_CLONE_CLASS_RE = /\b(?:mes_buttons|mes_edit_buttons|swipe_left|swipe_right|swipes-counter|mes_reasoning|mes_thought|edit_textarea)\b/;
                 // 完整保留约 84 个核心布局（含 Grid / Flex / 绝对定位 0px / nowrap）与多层贴纸背景/双色缝线边框属性，既 1:1 还原复杂美化又不超手机内存
                 const CURATED_VISUAL_PROPS = [
@@ -1415,6 +1415,9 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                     'font-family', 'font-size', 'font-weight', 'font-style', 'line-height', 'letter-spacing',
                     'text-align', 'text-shadow', 'text-transform', 'text-decoration-line', 'text-decoration-color',
                     'white-space', 'word-break', 'overflow-wrap', 'vertical-align',
+                    'writing-mode', '-webkit-writing-mode', 'text-orientation', '-webkit-text-orientation',
+                    'direction', 'text-indent', 'font-variant',
+                    'column-count', 'column-width', 'column-rule-width', 'column-rule-style', 'column-rule-color',
                     'object-fit', 'object-position', 'transform', 'transform-origin',
                 ];
                 // 仅在可选特效属性为 none 时跳过；绝不跳过 '0px' / '0' / 'auto' / 'nowrap'（否则会导致绝对定位贴纸坍缩为 0x0、Grid 右侧头像跑偏、单行标签断行！）
@@ -1426,9 +1429,9 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                 const XHTML_NS = 'http://www.w3.org/1999/xhtml';
                 const SVG_NS = 'http://www.w3.org/2000/svg';
                 const CSS_URL_TOKEN_RE = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"]*))\s*\)/gi;
-                const MAX_CAPTURE_NODES = 190;
+                const MAX_CAPTURE_NODES = 340;
                 const MAX_CAPTURE_TEXT_CHARS = 340;
-                const MAX_CAPTURE_UNIQUE_IMAGES = 22;
+                const MAX_CAPTURE_UNIQUE_IMAGES = 32;
                 const MAX_SVG_MARKUP_CHARS = 2200 * 1024;
                 let stCorsProxySupported = null;
 
@@ -1680,6 +1683,7 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                     if (!isClampedParent || !parentOrigHeight) return;
                     const pos = cs.getPropertyValue('position');
                     if (pos !== 'absolute' && pos !== 'fixed') return;
+                    if (Math.abs(parseCssTranslateY(cs.getPropertyValue('transform'))) > 20) return;
                     const topPx = parseFloat(cs.getPropertyValue('top'));
                     const botPx = parseFloat(cs.getPropertyValue('bottom'));
                     const hPx = parseFloat(cs.getPropertyValue('height'));
@@ -1730,7 +1734,18 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                         const extraTxt = resolveCssPseudoContentText(rawContent.replace(CSS_URL_TOKEN_RE, ''), srcEl);
                         if (extraTxt) span.appendChild(document.createTextNode(extraTxt));
                     } else {
-                        span.textContent = resolveCssPseudoContentText(rawContent, srcEl);
+                        const resolvedTxt = resolveCssPseudoContentText(rawContent, srcEl);
+                        const isFaPua = resolvedTxt.length <= 2 && /^[-]+$/.test(resolvedTxt);
+                        if (isFaPua) {
+                            const faKey = detectFaVectorKey(srcEl);
+                            if (faKey) {
+                                appendFaInlineSvgIcon(span, faKey, pcs);
+                            } else {
+                                span.textContent = '';
+                            }
+                        } else {
+                            span.textContent = resolvedTxt;
+                        }
                     }
 
                     if (pseudo === '::before') {
@@ -1762,6 +1777,77 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                         }
                     }
                     return out;
+                }
+
+                // 对页面上已经加载完成的 <img>（如立绘头像、图床水墨分隔图）优先直接从内存像素转轻量 WebP，速度更快且免重复请求
+                function tryFastInlineLoadedImgElement(imgEl, maxDim = 240) {
+                    try {
+                        if (!imgEl || !imgEl.complete || !(imgEl.naturalWidth > 0) || !(imgEl.naturalHeight > 0)) return '';
+                        const sw = imgEl.naturalWidth;
+                        const sh = imgEl.naturalHeight;
+                        const ratio = Math.min(1, maxDim / Math.max(sw, sh));
+                        const dw = Math.max(1, Math.round(sw * ratio));
+                        const dh = Math.max(1, Math.round(sh * ratio));
+                        const c = document.createElement('canvas');
+                        if (!c || typeof c.getContext !== 'function') return '';
+                        c.width = dw;
+                        c.height = dh;
+                        const cctx = c.getContext('2d');
+                        if (!cctx || typeof cctx.drawImage !== 'function') return '';
+                        cctx.imageSmoothingEnabled = true;
+                        cctx.imageSmoothingQuality = 'high';
+                        cctx.drawImage(imgEl, 0, 0, dw, dh);
+                        const out = c.toDataURL('image/webp', 0.82);
+                        if (out && out.startsWith('data:image/webp') && out.length > 64) return out;
+                        const pngOut = c.toDataURL('image/png');
+                        if (pngOut && pngOut.startsWith('data:image/png') && pngOut.length > 64) return pngOut;
+                    } catch (_taintErr) { /* cross-origin without CORS falls back to urlToInlinedDataUrl */ }
+                    return '';
+                }
+
+                // 在独立 SVG foreignObject 内还原酒馆常见 FontAwesome 图标（解决底栏 ☰ 🪄 🌙 ✈️ 与摘要栏 ✨ 🔍 因跨域图标字体隔离而不显示的问题）
+                const FA_VECTOR_PATHS = {
+                    bars: 'M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z',
+                    wand: 'M14.5 2.5l1.2 2.6 2.6 1.2-2.6 1.2-1.2 2.6-1.2-2.6-2.6-1.2 2.6-1.2 1.2-2.6zm5 8l.8 1.7 1.7.8-1.7.8-.8 1.7-.8-1.7-1.7-.8 1.7-.8.8-1.7zM3.3 18.7l10.6-10.6 2 2L5.3 20.7l-2-2z',
+                    plane: 'M2.01 21L23 12 2.01 3 2 10l15 2-15 2z',
+                    moon: 'M12.3 4.9c.4-.2.6-.7.5-1.1s-.6-.8-1.1-.8c-4.9.1-8.7 4.1-8.7 9 0 5 4 9 9 9 3.8 0 7.1-2.4 8.4-5.9.2-.4 0-.9-.4-1.2-.4-.3-.9-.2-1.2.1-1 .9-2.3 1.4-3.7 1.4-3.1 0-5.7-2.5-5.7-5.7 0-2.1 1.1-4 2.9-4.8z',
+                    sparkles: 'M12 2l2.1 5.9L20 10l-5.9 2.1L12 18l-2.1-5.9L4 10l5.9-2.1L12 2zm7 13l1.1 2.9L23 19l-2.9 1.1L19 23l-1.1-2.9L15 19l2.9-1.1L19 15z',
+                    search: 'M15.5 14h-.79l-.28-.27A6.47 6.47 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
+                };
+
+                function detectFaVectorKey(el) {
+                    if (!el) return '';
+                    const id = (el.id || '').toLowerCase();
+                    const cls = (typeof el.className === 'string' ? el.className : '').toLowerCase();
+                    if (id === 'options_button' || /fa-bars/.test(cls)) return 'bars';
+                    if (id === 'extensionsmenubutton' || /fa-wand|fa-magic/.test(cls)) return 'wand';
+                    if (id === 'send_but' || /fa-paper-plane/.test(cls)) return 'plane';
+                    if (/fa-moon/.test(cls)) return 'moon';
+                    if (/fa-sparkles|fa-star|fa-auto/.test(cls)) return 'sparkles';
+                    if (/fa-magnifying-glass|fa-search/.test(cls)) return 'search';
+                    return '';
+                }
+
+                function appendFaInlineSvgIcon(targetEl, faKey, cs) {
+                    const d = FA_VECTOR_PATHS[faKey];
+                    if (!d || !targetEl) return false;
+                    const bgImg = cs ? cs.getPropertyValue('background-image') : 'none';
+                    const maskImg = cs ? (cs.getPropertyValue('mask-image') || cs.getPropertyValue('-webkit-mask-image')) : 'none';
+                    if ((bgImg && bgImg !== 'none' && /url\(/i.test(bgImg)) || (maskImg && maskImg !== 'none' && /url\(/i.test(maskImg))) {
+                        return false; // 主题已用自定义图片替换该图标，保留主题原图！
+                    }
+                    const fSize = Math.max(12, Math.min(24, Math.round(parseFloat(cs?.getPropertyValue('font-size')) || 16)));
+                    const svg = document.createElementNS(SVG_NS, 'svg');
+                    svg.setAttribute('viewBox', '0 0 24 24');
+                    svg.setAttribute('width', String(fSize));
+                    svg.setAttribute('height', String(fSize));
+                    svg.setAttribute('style', 'display:inline-block;vertical-align:middle;flex-shrink:0;');
+                    const path = document.createElementNS(SVG_NS, 'path');
+                    path.setAttribute('fill', (cs && cs.getPropertyValue('color')) || 'currentColor');
+                    path.setAttribute('d', d);
+                    svg.appendChild(path);
+                    targetEl.appendChild(svg);
+                    return true;
                 }
 
                 async function cloneSubtreeWithBudget(srcNode, budgetState, clampOpts = null, insideMesText = false) {
@@ -1798,10 +1884,14 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                     const isThisMesText = insideMesText || Boolean(srcNode.classList?.contains('mes_text'));
                     const isStructuralDecorHost = /\b(?:mes|mes_block|mesAvatarWrapper|avatar|ch_name|name_text|mes_text)\b/.test(clsStr);
 
-                    const cloneEl = createXhtmlElement(tagName === 'CANVAS' ? 'div' : tagName.toLowerCase());
+                    const mappedTag = (tagName === 'CANVAS' || tagName === 'DETAILS' || tagName === 'SUMMARY' || tagName === 'BUTTON')
+                        ? 'div'
+                        : tagName.toLowerCase();
+                    const cloneEl = createXhtmlElement(mappedTag);
                     if (tagName === 'IMG') {
                         const rawSrc = srcNode.currentSrc || srcNode.getAttribute('src') || '';
-                        const dataSrc = rawSrc ? await urlToInlinedDataUrl(rawSrc, budgetState, 240) : TRANSPARENT_1PX_GIF;
+                        const fastSrc = tryFastInlineLoadedImgElement(srcNode, 260);
+                        const dataSrc = fastSrc || (rawSrc ? await urlToInlinedDataUrl(rawSrc, budgetState, 260) : TRANSPARENT_1PX_GIF);
                         cloneEl.setAttribute('src', dataSrc || TRANSPARENT_1PX_GIF);
                         cloneEl.setAttribute('alt', '');
                     }
@@ -1832,8 +1922,13 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                         await materializePseudoNode(srcNode, cloneEl, '::before', budgetState, isClampedAncestor, clampOpts?.origMesHeight, isStructuralDecorHost);
                         // 预留少量节点名额给外层 ::after（如消息框底部的圣诞铃铛横幅），防止被深层正文 span 挤掉
                         const childSoftCap = insideMesText ? (MAX_CAPTURE_NODES - 14) : (MAX_CAPTURE_NODES - 6);
+                        const isClosedDetails = tagName === 'DETAILS' && !(typeof srcNode.hasAttribute === 'function' && srcNode.hasAttribute('open')) && !srcNode.open;
                         for (const child of Array.from(srcNode.childNodes)) {
                             if (budgetState.nodeCount >= childSoftCap) break;
+                            if (isClosedDetails) {
+                                const cTag = child.nodeType === Node.ELEMENT_NODE && child.tagName ? child.tagName.toUpperCase() : '';
+                                if (cTag !== 'SUMMARY') continue;
+                            }
                             if (isThisMesText && budgetState.textChars >= MAX_CAPTURE_TEXT_CHARS) break;
                             const clonedChild = await cloneSubtreeWithBudget(child, budgetState, clampOpts, isThisMesText);
                             if (clonedChild) cloneEl.appendChild(clonedChild);
@@ -1853,63 +1948,289 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                         return nums.length >= 6 && Number.isFinite(nums[5]) ? nums[5] : 0;
                     }
                     const mTy = transformStr.match(/translateY\(\s*(-?\d+(?:\.\d+)?)px\s*\)/i);
-                    return mTy ? (parseFloat(mTy[1]) || 0) : 0;
+                    if (mTy) return parseFloat(mTy[1]) || 0;
+                    const mT2 = transformStr.match(/translate(?:3d)?\(\s*-?\d+(?:\.\d+)?px\s*,\s*(-?\d+(?:\.\d+)?)px/i);
+                    return mT2 ? (parseFloat(mT2[1]) || 0) : 0;
+                }
+
+                function parseCssTranslateX(transformStr) {
+                    if (!transformStr || transformStr === 'none') return 0;
+                    const m2d = transformStr.match(/^matrix\(([^)]+)\)/i);
+                    if (m2d) {
+                        const nums = m2d[1].split(',').map(s => parseFloat(s.trim()));
+                        return nums.length >= 6 && Number.isFinite(nums[4]) ? nums[4] : 0;
+                    }
+                    const mTx = transformStr.match(/translateX\(\s*(-?\d+(?:\.\d+)?)px\s*\)/i);
+                    if (mTx) return parseFloat(mTx[1]) || 0;
+                    const mT2 = transformStr.match(/translate(?:3d)?\(\s*(-?\d+(?:\.\d+)?)px/i);
+                    return mT2 ? (parseFloat(mT2[1]) || 0) : 0;
+                }
+
+                function elementHasOwnVisualBox(cs) {
+                    if (!cs) return false;
+                    const bgCol = cs.getPropertyValue('background-color');
+                    if (bgCol && bgCol !== 'rgba(0, 0, 0, 0)' && bgCol !== 'transparent') return true;
+                    const bgImg = cs.getPropertyValue('background-image');
+                    if (bgImg && bgImg !== 'none') return true;
+                    const bImg = cs.getPropertyValue('border-image-source');
+                    if (bImg && bImg !== 'none') return true;
+                    const bs = cs.getPropertyValue('box-shadow');
+                    if (bs && bs !== 'none') return true;
+                    for (const side of ['top', 'right', 'bottom', 'left']) {
+                        const st = cs.getPropertyValue(`border-${side}-style`);
+                        const w = parseFloat(cs.getPropertyValue(`border-${side}-width`)) || 0;
+                        if (st && st !== 'none' && w > 0.4) return true;
+                    }
+                    return false;
                 }
 
                 function measureElementVerticalOutsets(rootEl, maxTop = 250, maxBottom = 130) {
                     if (!rootEl) return { topOutset: 0, bottomOutset: 0 };
                     const rootCs = window.getComputedStyle(rootEl);
-                    const rootRect = rootEl.getBoundingClientRect();
-                    let topOutset = Math.max(0, Math.min(maxTop, Math.round(parseFloat(rootCs.marginTop) || 0)));
-                    let bottomOutset = Math.max(0, Math.min(maxBottom, Math.round(parseFloat(rootCs.marginBottom) || 0)));
+                    const rootRect = typeof rootEl.getBoundingClientRect === 'function'
+                        ? rootEl.getBoundingClientRect()
+                        : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+                    const rootH = rootRect.height || 0;
 
-                    const checkHosts = [{ el: rootEl, offTop: 0, offBottom: 0 }];
-                    if (typeof rootEl.querySelectorAll === 'function') {
-                        const subs = Array.from(rootEl.querySelectorAll('.mes_block, .mesAvatarWrapper, .avatar, .ch_name, .name_text, .mes_text, #send_form, #nonQRFormItems'));
-                        for (const sub of subs) {
-                            const sr = sub.getBoundingClientRect();
-                            let offTop = 0;
-                            let offBottom = 0;
-                            if (sr.width > 0 && sr.height > 0 && rootRect.width > 0 && rootRect.height > 0) {
-                                const rawTopDiff = rootRect.top - sr.top;
-                                const rawBotDiff = sr.bottom - rootRect.bottom;
-                                if (rawTopDiff > 0 && rawTopDiff <= maxTop + 40) {
-                                    topOutset = Math.max(topOutset, Math.min(maxTop, Math.round(rawTopDiff)));
-                                } else if (rawTopDiff < 0 && Math.abs(rawTopDiff) <= rootRect.height + 40) {
-                                    offTop = Math.abs(rawTopDiff);
-                                }
-                                if (rawBotDiff > 0 && rawBotDiff <= maxBottom + 40) {
-                                    bottomOutset = Math.max(bottomOutset, Math.min(maxBottom, Math.round(rawBotDiff)));
-                                } else if (rawBotDiff < 0 && Math.abs(rawBotDiff) <= rootRect.height + 40) {
-                                    offBottom = Math.abs(rawBotDiff);
-                                }
+                    // 绝不把单纯用于在手机长屏上居中卡片的空 margin-top / margin-bottom 当成装饰高度！仅统计真实探出卡片边界的子节点与伪元素！
+                    let rawProtrudeTop = 0;
+                    let rawProtrudeBottom = 0;
+
+                    const checkHosts = [];
+                    const walkVisibleUnclipped = (el, depth) => {
+                        if (!el || checkHosts.length >= 64 || depth > 6) return;
+                        const cs = el === rootEl ? rootCs : window.getComputedStyle(el);
+                        if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') < 0.03) return;
+                        if (el !== rootEl && cs.position === 'fixed') return;
+
+                        const r = el === rootEl
+                            ? rootRect
+                            : (typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : { top: rootRect.top, bottom: rootRect.bottom, width: 0, height: 0 });
+                        if (el !== rootEl && r.width > 0 && r.height > 0 && rootRect.width > 0 && rootH > 0) {
+                            const topDiff = rootRect.top - r.top;
+                            const botDiff = r.bottom - rootRect.bottom;
+                            if (topDiff > 1 && topDiff <= maxTop + 40) {
+                                rawProtrudeTop = Math.max(rawProtrudeTop, topDiff);
                             }
-                            checkHosts.push({ el: sub, offTop, offBottom });
+                            if (botDiff > 1 && botDiff <= maxBottom + 40) {
+                                rawProtrudeBottom = Math.max(rawProtrudeBottom, botDiff);
+                            }
                         }
-                    }
+                        checkHosts.push({ el, cs, rect: r });
 
-                    for (const { el: host, offTop, offBottom } of checkHosts) {
+                        const ovY = cs.getPropertyValue('overflow-y') || cs.getPropertyValue('overflow') || '';
+                        const clipsChildren = el !== rootEl && (ovY === 'hidden' || ovY === 'clip');
+                        if (!clipsChildren && el.children) {
+                            for (const ch of Array.from(el.children)) {
+                                if (checkHosts.length >= 64) break;
+                                const tag = ch.tagName ? ch.tagName.toUpperCase() : '';
+                                if (SKIP_CLONE_TAGS.has(tag)) continue;
+                                const clsStr = typeof ch.className === 'string' ? ch.className : '';
+                                if (clsStr && SKIP_CLONE_CLASS_RE.test(clsStr)) continue;
+                                walkVisibleUnclipped(ch, depth + 1);
+                            }
+                        }
+                    };
+                    walkVisibleUnclipped(rootEl, 0);
+
+                    for (const { el: host, cs: hostCs, rect: hostRect } of checkHosts) {
                         for (const ps of ['::before', '::after']) {
                             const pcs = window.getComputedStyle(host, ps);
                             if (!pcs) continue;
                             const rawC = pcs.getPropertyValue('content');
                             if (!rawC || rawC === 'none' || rawC === 'normal' || pcs.getPropertyValue('display') === 'none') continue;
+                            if (pcs.getPropertyValue('visibility') === 'hidden' || parseFloat(pcs.getPropertyValue('opacity') || '1') < 0.03) continue;
+                            const pPos = pcs.getPropertyValue('position');
+                            if (pPos === 'fixed') continue;
+
                             const tPx = parseFloat(pcs.getPropertyValue('top'));
-                            const mtPx = parseFloat(pcs.getPropertyValue('margin-top'));
-                            const tyPx = parseCssTranslateY(pcs.getPropertyValue('transform'));
-                            const upShift = -(Math.min(0, Number.isFinite(tPx) ? tPx : 0) + Math.min(0, Number.isFinite(mtPx) ? mtPx : 0) + Math.min(0, tyPx)) - offTop;
-                            if (upShift > 0) {
-                                topOutset = Math.max(topOutset, Math.min(maxTop, Math.round(upShift)));
-                            }
                             const bPx = parseFloat(pcs.getPropertyValue('bottom'));
+                            const mtPx = parseFloat(pcs.getPropertyValue('margin-top'));
                             const mbPx = parseFloat(pcs.getPropertyValue('margin-bottom'));
-                            const downShift = -(Math.min(0, Number.isFinite(bPx) ? bPx : 0) + Math.min(0, Number.isFinite(mbPx) ? mbPx : 0) - Math.max(0, tyPx)) - offBottom;
-                            if (downShift > 0) {
-                                bottomOutset = Math.max(bottomOutset, Math.min(maxBottom, Math.round(downShift)));
+                            const pH = Math.max(0, parseFloat(pcs.getPropertyValue('height')) || 0);
+                            const tyPx = parseCssTranslateY(pcs.getPropertyValue('transform'));
+
+                            if (pPos === 'absolute') {
+                                // 找到真实的 CSS 定位参照祖先（跳过 static 父节点），并将 top + marginTop + translateY 相加后再判断是否探出顶边（完美兼容 top:50% + translate(-50%,-50%) 居中外框，绝不误判为 200px 顶部空白！）
+                                let refEl = host;
+                                let refCs = hostCs;
+                                while (refEl && refEl !== rootEl && refCs && (refCs.getPropertyValue('position') || 'static') === 'static') {
+                                    refEl = refEl.parentElement;
+                                    refCs = refEl ? window.getComputedStyle(refEl) : null;
+                                }
+                                const refRect = (refEl && refEl !== rootEl && typeof refEl.getBoundingClientRect === 'function')
+                                    ? refEl.getBoundingClientRect()
+                                    : rootRect;
+                                const refOffTop = (rootH > 0 && refRect.height > 0) ? (refRect.top - rootRect.top) : 0;
+                                const refH = refRect.height || rootH || 0;
+
+                                let boxTopInRef = 0;
+                                let boxBotInRef = 0;
+                                if (Number.isFinite(tPx)) {
+                                    boxTopInRef = tPx + (Number.isFinite(mtPx) ? mtPx : 0) + tyPx;
+                                    if (pH > 0 || !Number.isFinite(bPx)) {
+                                        boxBotInRef = boxTopInRef + pH;
+                                    } else {
+                                        boxBotInRef = refH - bPx - (Number.isFinite(mbPx) ? mbPx : 0) + tyPx;
+                                    }
+                                } else if (Number.isFinite(bPx)) {
+                                    boxBotInRef = refH - bPx - (Number.isFinite(mbPx) ? mbPx : 0) + tyPx;
+                                    boxTopInRef = boxBotInRef - pH;
+                                } else {
+                                    boxTopInRef = (Number.isFinite(mtPx) ? mtPx : 0) + tyPx;
+                                    boxBotInRef = boxTopInRef + pH;
+                                }
+
+                                const boxTopInRoot = refOffTop + boxTopInRef;
+                                const boxBotInRoot = refOffTop + boxBotInRef;
+                                if (boxTopInRoot < -1) {
+                                    rawProtrudeTop = Math.max(rawProtrudeTop, -boxTopInRoot);
+                                }
+                                if (rootH > 0 && boxBotInRoot > rootH + 1) {
+                                    rawProtrudeBottom = Math.max(rawProtrudeBottom, boxBotInRoot - rootH);
+                                }
+                            } else if (pPos === 'relative') {
+                                const hostOffTop = (rootH > 0 && hostRect.height > 0) ? (hostRect.top - rootRect.top) : 0;
+                                const relY = (Number.isFinite(tPx) ? tPx : (Number.isFinite(bPx) ? -bPx : 0))
+                                    + Math.min(0, Number.isFinite(mtPx) ? mtPx : 0) + tyPx;
+                                const boxTopInRoot = hostOffTop + relY;
+                                if (boxTopInRoot < -1) {
+                                    rawProtrudeTop = Math.max(rawProtrudeTop, -boxTopInRoot);
+                                }
                             }
                         }
                     }
+
+                    let topOutset = 0;
+                    if (rawProtrudeTop > 1) {
+                        const rootMt = Math.round(parseFloat(rootCs.marginTop) || 0);
+                        const paddedTop = Math.round(rawProtrudeTop);
+                        topOutset = (rootMt >= rawProtrudeTop && rootMt <= rawProtrudeTop + 14)
+                            ? Math.min(maxTop, rootMt)
+                            : Math.min(maxTop, paddedTop);
+                    }
+                    let bottomOutset = 0;
+                    if (rawProtrudeBottom > 1) {
+                        const rootMb = Math.round(parseFloat(rootCs.marginBottom) || 0);
+                        const paddedBot = Math.round(rawProtrudeBottom);
+                        bottomOutset = (rootMb >= rawProtrudeBottom && rootMb <= rawProtrudeBottom + 14)
+                            ? Math.min(maxBottom, rootMb)
+                            : Math.min(maxBottom, paddedBot);
+                    }
                     return { topOutset, bottomOutset };
+                }
+
+                // 精准测量消息卡片或输入框的「真实可见主体横向宽度」，解决外层 .mes 全宽透明而内层 .mes_block 仅 260~360px 居中时周围背景留白过多的问题
+                function measureVisualHorizontalBounds(rootEl, fallbackW) {
+                    if (!rootEl || typeof rootEl.getBoundingClientRect !== 'function') {
+                        return { width: fallbackW, centerShiftX: 0 };
+                    }
+                    const rawRootR = rootEl.getBoundingClientRect();
+                    const rootRect = (rawRootR.width >= 60 && rawRootR.height >= 20) ? rawRootR : getEffectiveMesRect(rootEl);
+                    const fullW = Math.round(rootRect.width || fallbackW);
+                    if (fullW < 180) return { width: fallbackW, centerShiftX: 0 };
+
+                    const rootCs = window.getComputedStyle(rootEl);
+                    if (elementHasOwnVisualBox(rootCs)) {
+                        return { width: fullW, centerShiftX: 0 };
+                    }
+
+                    let minL = Infinity;
+                    let maxR = -Infinity;
+                    const expandPseudoX = (host, hostRect) => {
+                        for (const ps of ['::before', '::after']) {
+                            const pcs = window.getComputedStyle(host, ps);
+                            if (!pcs) continue;
+                            const rawC = pcs.getPropertyValue('content');
+                            if (!rawC || rawC === 'none' || rawC === 'normal' || pcs.getPropertyValue('display') === 'none') continue;
+                            if (pcs.getPropertyValue('position') === 'fixed') continue;
+                            const pW = parseFloat(pcs.getPropertyValue('width')) || 0;
+                            if (pW < 24) continue;
+                            const lPx = parseFloat(pcs.getPropertyValue('left'));
+                            const mlPx = parseFloat(pcs.getPropertyValue('margin-left')) || 0;
+                            const txPx = parseCssTranslateX(pcs.getPropertyValue('transform'));
+                            if (Number.isFinite(lPx)) {
+                                const boxL = hostRect.left + lPx + mlPx + txPx;
+                                minL = Math.min(minL, boxL);
+                                maxR = Math.max(maxR, boxL + pW);
+                            } else {
+                                minL = Math.min(minL, hostRect.left);
+                                maxR = Math.max(maxR, Math.min(rootRect.right, hostRect.left + pW));
+                            }
+                        }
+                    };
+
+                    const collectPaintedBounds = (el, depth) => {
+                        if (!el || depth > 3) return;
+                        const cs = el === rootEl ? rootCs : window.getComputedStyle(el);
+                        if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') < 0.03) return;
+                        if (el !== rootEl && cs.position === 'fixed') return;
+                        const r = el === rootEl ? rootRect : (typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null);
+                        if (!r || r.width < 8 || r.height < 4) return;
+                        expandPseudoX(el, r);
+
+                        if (el !== rootEl && (elementHasOwnVisualBox(cs) || !el.children || el.children.length === 0)) {
+                            minL = Math.min(minL, r.left);
+                            maxR = Math.max(maxR, r.right);
+                            return;
+                        }
+                        if (el.children && el.children.length > 0) {
+                            for (const ch of Array.from(el.children)) {
+                                const tag = ch.tagName ? ch.tagName.toUpperCase() : '';
+                                if (SKIP_CLONE_TAGS.has(tag)) continue;
+                                const clsStr = typeof ch.className === 'string' ? ch.className : '';
+                                if (clsStr && SKIP_CLONE_CLASS_RE.test(clsStr)) continue;
+                                collectPaintedBounds(ch, depth + 1);
+                            }
+                        } else if (el !== rootEl) {
+                            minL = Math.min(minL, r.left);
+                            maxR = Math.max(maxR, r.right);
+                        }
+                    };
+                    collectPaintedBounds(rootEl, 0);
+
+                    if (!Number.isFinite(minL) || !Number.isFinite(maxR) || maxR <= minL) {
+                        return { width: fullW, centerShiftX: 0 };
+                    }
+                    const clampedL = Math.max(rootRect.left - 30, minL);
+                    const clampedR = Math.min(rootRect.right + 30, maxR);
+                    const visW = Math.round(clampedR - clampedL);
+                    if (visW >= 175 && visW < fullW - 18) {
+                        const shiftX = ((clampedL + clampedR) / 2) - (rootRect.left + rootRect.width / 2);
+                        return { width: visW, centerShiftX: Math.round(shiftX) };
+                    }
+                    return { width: fullW, centerShiftX: 0 };
+                }
+
+                // 识别 .mes_text 顶部内嵌的正则状态栏/立绘报头/花纹分隔线高度，避免被正文行数裁切误伤
+                function measureDecorHeaderInsideMesText(mesTextEl, maxCap = 300) {
+                    if (!mesTextEl || !mesTextEl.children || typeof mesTextEl.getBoundingClientRect !== 'function') return 0;
+                    const baseRect = mesTextEl.getBoundingClientRect();
+                    if (!baseRect || baseRect.height <= 0) return 0;
+                    let decorBottom = baseRect.top;
+                    for (const ch of Array.from(mesTextEl.children)) {
+                        const tag = ch.tagName ? ch.tagName.toUpperCase() : '';
+                        if (tag === 'BR' || tag === 'HR') continue;
+                        const cs = window.getComputedStyle(ch);
+                        if (!cs || cs.display === 'none' || cs.visibility === 'hidden') continue;
+                        const hasRichMedia = tag === 'DETAILS' || tag === 'TABLE' || tag === 'SVG' || tag === 'IMG'
+                            || (typeof ch.querySelector === 'function' && Boolean(ch.querySelector('img, svg, table, details')))
+                            || elementHasOwnVisualBox(cs);
+                        if (tag === 'P' && !hasRichMedia) {
+                            break;
+                        }
+                        if (hasRichMedia && typeof ch.getBoundingClientRect === 'function') {
+                            const cr = ch.getBoundingClientRect();
+                            if (cr.bottom > decorBottom && (cr.bottom - baseRect.top) <= maxCap) {
+                                decorBottom = cr.bottom;
+                            } else {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                    return Math.max(0, Math.min(maxCap, Math.round(decorBottom - baseRect.top)));
                 }
 
                 // 专门克隆底部用户输入框区域 (#form_sheld / #send_form)，完整保留猫耳草莓拱门伪元素、用户头像、输入胶囊占位词（如我总是泪眼萌萌）与两侧月亮/蛋糕挂件图标
@@ -1946,7 +2267,7 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                         await copyCuratedStyleToElement(cs, box, imgBudgetState, 200);
                         const valStr = (srcNode.value || '').trim();
                         const phStr = (srcNode.getAttribute('placeholder') || '').trim();
-                        const showStr = (valStr || phStr).slice(0, 38);
+                        let showStr = (valStr || phStr).slice(0, 38);
                         box.style.setProperty('display', 'flex', 'important');
                         box.style.setProperty('align-items', 'center', 'important');
                         if (cs.textAlign === 'center') {
@@ -1956,16 +2277,51 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                         box.style.setProperty('white-space', 'nowrap', 'important');
                         box.style.setProperty('text-overflow', 'ellipsis', 'important');
                         if (!valStr && phStr) {
+                            // 检查主题是否用 ::placeholder 透明化 + 父容器 ::before/::after 自定义了输入占位词（如「使我思君…」），避免出现双层重叠文字！
+                            let nativePhHidden = false;
                             try {
                                 const phCs = window.getComputedStyle(srcNode, '::placeholder');
-                                const phCol = phCs?.getPropertyValue('color');
-                                if (phCol && phCol !== 'rgba(0, 0, 0, 0)' && phCol !== 'transparent') {
-                                    box.style.setProperty('color', phCol, 'important');
+                                if (phCs) {
+                                    const phCol = (phCs.getPropertyValue('color') || '').trim();
+                                    const phOp = parseFloat(phCs.getPropertyValue('opacity') || '1');
+                                    const phFs = parseFloat(phCs.getPropertyValue('font-size') || '14');
+                                    const phVis = phCs.getPropertyValue('visibility');
+                                    const phColAlphaZero = phCol === 'transparent' || /^rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*0(?:\.0+)?\s*\)$/i.test(phCol);
+                                    let ancestorHasPseudoText = false;
+                                    let pCur = srcNode.parentElement;
+                                    for (let step = 0; pCur && step < 4; step++, pCur = pCur.parentElement) {
+                                        for (const ps of ['::before', '::after']) {
+                                            const apcs = window.getComputedStyle(pCur, ps);
+                                            const ac = apcs ? apcs.getPropertyValue('content') : '';
+                                            const atxt = resolveCssPseudoContentText(ac, pCur).trim();
+                                            if (atxt && atxt.length >= 2 && !/^[-]+$/.test(atxt) && apcs.getPropertyValue('display') !== 'none') {
+                                                ancestorHasPseudoText = true;
+                                            }
+                                        }
+                                    }
+                                    if (phOp < 0.06 || phFs < 2 || phVis === 'hidden' || ancestorHasPseudoText || (phColAlphaZero && phCol !== '')) {
+                                        // 注意：仅在真浏览器显式设了透明/隐藏或父级已有自定义伪元素文案时隐藏原生 placeholder；测试环境 phCs 为空对象时正常保留！
+                                        if (phOp < 0.06 || phFs < 2 || phVis === 'hidden' || ancestorHasPseudoText) {
+                                            nativePhHidden = true;
+                                        } else if (phColAlphaZero) {
+                                            nativePhHidden = true;
+                                        }
+                                    }
+                                    if (!nativePhHidden) {
+                                        if (phCol && !phColAlphaZero) {
+                                            box.style.setProperty('color', phCol, 'important');
+                                        } else {
+                                            box.style.setProperty('opacity', '0.72');
+                                        }
+                                    }
                                 } else {
                                     box.style.setProperty('opacity', '0.72');
                                 }
                             } catch (_pe) {
                                 box.style.setProperty('opacity', '0.72');
+                            }
+                            if (nativePhHidden) {
+                                showStr = '';
                             }
                         }
                         if (showStr) {
@@ -1982,7 +2338,8 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                     const cloneEl = createXhtmlElement(outTag);
                     if (tagName === 'IMG') {
                         const rawSrc = srcNode.currentSrc || srcNode.getAttribute('src') || '';
-                        const dataSrc = rawSrc ? await urlToInlinedDataUrl(rawSrc, imgBudgetState, 180) : TRANSPARENT_1PX_GIF;
+                        const fastSrc = tryFastInlineLoadedImgElement(srcNode, 180);
+                        const dataSrc = fastSrc || (rawSrc ? await urlToInlinedDataUrl(rawSrc, imgBudgetState, 180) : TRANSPARENT_1PX_GIF);
                         cloneEl.setAttribute('src', dataSrc || TRANSPARENT_1PX_GIF);
                         cloneEl.setAttribute('alt', '');
                     }
@@ -2001,37 +2358,203 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                             if (c) cloneEl.appendChild(c);
                         }
                         await materializePseudoNode(srcNode, cloneEl, '::after', imgBudgetState, false, 0, true);
+                        if (cloneEl.childNodes.length === 0) {
+                            const faKey = detectFaVectorKey(srcNode);
+                            if (faKey) appendFaInlineSvgIcon(cloneEl, faKey, cs);
+                        }
                     }
                     return cloneEl;
                 }
 
-                // 精准锚定底部用户输入框 (#send_form) 正上方的最近完整装饰消息卡片（拒绝被几千字纯文字楼层霸屏抢走焦点！）
-                function pickTargetMessagesForCapture() {
+                // 关键修复：兼容将 .mes[is_user="false"] 设为 display: contents 或外框高度塌陷的复杂古风/图床美化（如子不语1.0），通过聚合可见子块计算真实包围盒！
+                function getEffectiveMesRect(mes) {
+                    const fallbackVw = Math.max(280, window.innerWidth || document.documentElement.clientWidth || 390);
+                    if (!mes || typeof mes.getBoundingClientRect !== 'function') {
+                        return { left: 10, top: 100, right: fallbackVw - 10, bottom: 360, width: fallbackVw - 20, height: 260 };
+                    }
+                    const baseR = mes.getBoundingClientRect();
+                    let minL = (baseR.width > 8 && baseR.height > 8) ? baseR.left : Infinity;
+                    let minT = (baseR.width > 8 && baseR.height > 8) ? baseR.top : Infinity;
+                    let maxR = (baseR.width > 8 && baseR.height > 8) ? baseR.right : -Infinity;
+                    let maxB = (baseR.width > 8 && baseR.height > 8) ? baseR.bottom : -Infinity;
+
+                    const mergeChildRect = (sub) => {
+                        if (!sub || typeof sub.getBoundingClientRect !== 'function') return;
+                        const scs = window.getComputedStyle(sub);
+                        if (!scs || scs.display === 'none' || scs.visibility === 'hidden' || scs.position === 'fixed') return;
+                        const sr = sub.getBoundingClientRect();
+                        if (sr.width >= 16 && sr.height >= 10) {
+                            minL = Math.min(minL, sr.left);
+                            minT = Math.min(minT, sr.top);
+                            maxR = Math.max(maxR, sr.right);
+                            maxB = Math.max(maxB, sr.bottom);
+                        }
+                    };
+
+                    if (mes.children) {
+                        for (const ch of Array.from(mes.children)) {
+                            mergeChildRect(ch);
+                        }
+                    }
+                    if (typeof mes.querySelectorAll === 'function' && (!Number.isFinite(minT) || (maxB - minT) < 40)) {
+                        const deepSubs = mes.querySelectorAll('.mes_block, .mesAvatarWrapper, .avatar, .ch_name, .mes_text');
+                        for (const ds of Array.from(deepSubs)) {
+                            mergeChildRect(ds);
+                        }
+                    }
+
+                    if (!Number.isFinite(minL) || !Number.isFinite(minT) || maxR <= minL || maxB <= minT) {
+                        return baseR;
+                    }
+                    return {
+                        left: minL,
+                        top: minT,
+                        right: maxR,
+                        bottom: maxB,
+                        width: maxR - minL,
+                        height: maxB - minT,
+                    };
+                }
+
+                function getVisibleChatViewportBounds() {
+                    const vh = Math.max(360, window.innerHeight || document.documentElement.clientHeight || 800);
+                    const vw = Math.max(280, window.innerWidth || document.documentElement.clientWidth || 390);
+                    const topBarEl = document.getElementById('top-bar') || document.getElementById('top-settings-holder');
+                    let viewTop = 42;
+                    if (topBarEl && typeof topBarEl.getBoundingClientRect === 'function') {
+                        const tr = topBarEl.getBoundingClientRect();
+                        if (tr.height > 0 && tr.bottom > 0 && tr.bottom < 140) {
+                            viewTop = Math.round(tr.bottom);
+                        }
+                    }
+                    const sfEl = document.getElementById('form_sheld') || document.getElementById('send_form');
+                    let viewBottom = vh - 52;
+                    if (sfEl && typeof sfEl.getBoundingClientRect === 'function') {
+                        const sr = sfEl.getBoundingClientRect();
+                        if (sr.height > 0 && sr.top > viewTop + 120 && sr.top <= vh + 20) {
+                            viewBottom = Math.round(sr.top);
+                        }
+                    }
+                    return { viewTop, viewBottom: Math.max(viewTop + 140, viewBottom), vh, vw };
+                }
+
+                // 穿透顶层设置抽屉与预览弹窗（elementsFromPoint 射线采样），直接命中屏幕正中央用户实际看到的 .mes 楼层！
+                function countScreenRaycastHitsPerMes(viewTop, viewBottom, vw) {
+                    const hitMap = new Map();
+                    if (typeof document.elementsFromPoint !== 'function') return hitMap;
+                    const chatEl = document.getElementById('chat');
+                    if (!chatEl) return hitMap;
+                    const spanY = Math.max(80, viewBottom - viewTop);
+                    const xCols = [Math.round(vw * 0.5), Math.round(vw * 0.28), Math.round(vw * 0.72)];
+                    const yFracs = [0.16, 0.28, 0.40, 0.52, 0.64, 0.76, 0.88];
+                    for (const yf of yFracs) {
+                        const py = Math.round(viewTop + spanY * yf);
+                        // 屏幕正中央区域的权重更高，确保刚滚出屏幕顶边只剩几像素尾巴的上一层（如 #504 底边）绝不抢走主画面（#505）！
+                        const weight = (yf >= 0.24 && yf <= 0.78) ? 3 : 1.5;
+                        for (const px of xCols) {
+                            try {
+                                const stack = document.elementsFromPoint(px, py) || [];
+                                for (const node of stack) {
+                                    if (!node || typeof node.closest !== 'function') continue;
+                                    const hitMes = node.closest('#chat .mes');
+                                    if (hitMes && chatEl.contains(hitMes)) {
+                                        hitMap.set(hitMes, (hitMap.get(hitMes) || 0) + weight);
+                                        break;
+                                    }
+                                }
+                            } catch (_e) { /* ignore out-of-viewport coords */ }
+                        }
+                    }
+                    return hitMap;
+                }
+
+                function scoreMessageDecorRichness(mes) {
+                    if (!mes) return 0;
+                    let bonus = 0;
+                    try {
+                        for (const ps of ['::before', '::after']) {
+                            const pcs = window.getComputedStyle(mes, ps);
+                            const rawC = pcs ? pcs.getPropertyValue('content') : '';
+                            if (rawC && rawC !== 'none' && rawC !== 'normal' && pcs.getPropertyValue('display') !== 'none') {
+                                bonus += 65;
+                            }
+                        }
+                        const blockEl = typeof mes.querySelector === 'function' ? mes.querySelector('.mes_block') : null;
+                        if (blockEl) {
+                            for (const ps of ['::before', '::after']) {
+                                const pcs = window.getComputedStyle(blockEl, ps);
+                                const rawC = pcs ? pcs.getPropertyValue('content') : '';
+                                if (rawC && rawC !== 'none' && rawC !== 'normal' && pcs.getPropertyValue('display') !== 'none') {
+                                    bonus += 55;
+                                }
+                            }
+                        }
+                        if (typeof mes.querySelector === 'function' && mes.querySelector('.avatar img, .mesAvatarWrapper img, .mes_text img, .mes_text svg')) {
+                            bonus += 55;
+                        }
+                    } catch (_e) { /* ignore */ }
+                    return Math.min(200, bonus);
+                }
+
+                // 在用户点开顶部设置抽屉前实时记住聊天视口的主楼层，防止个别手机打开全屏设置抽屉后底层 #chat 布局变化
+                let lastFramedViewportMes = null;
+                let lastFramedViewportAt = 0;
+                function snapshotLiveVisibleChatMesBeforeDrawer() {
+                    try {
+                        const chatEl = document.getElementById('chat');
+                        if (!chatEl) return;
+                        const { viewTop, viewBottom, vw } = getVisibleChatViewportBounds();
+                        const rayHits = countScreenRaycastHitsPerMes(viewTop, viewBottom, vw);
+                        let bestMes = null;
+                        let bestHits = 0;
+                        for (const [m, h] of rayHits.entries()) {
+                            if (m.getAttribute?.('is_system') === 'true') continue;
+                            if (h > bestHits) {
+                                bestHits = h;
+                                bestMes = m;
+                            }
+                        }
+                        if (bestMes && bestHits >= 3) {
+                            lastFramedViewportMes = bestMes;
+                            lastFramedViewportAt = Date.now();
+                        }
+                    } catch (_e) { /* ignore */ }
+                }
+                const topSettingsHolderForSnap = document.getElementById('top-settings-holder') || document.getElementById('top-bar');
+                if (topSettingsHolderForSnap && typeof topSettingsHolderForSnap.addEventListener === 'function') {
+                    topSettingsHolderForSnap.addEventListener('pointerdown', snapshotLiveVisibleChatMesBeforeDrawer, { passive: true, capture: true });
+                    topSettingsHolderForSnap.addEventListener('touchstart', snapshotLiveVisibleChatMesBeforeDrawer, { passive: true, capture: true });
+                }
+
+                // 智能锁定目标消息卡：兼容 display:contents + 穿透抽屉射线采样，确保手动抓拍 100% 拍到用户屏幕正对准的楼层（如 #505）！
+                function pickTargetMessagesForCapture({ preferViewport = false } = {}) {
                     const chatEl = document.getElementById('chat');
                     if (!chatEl) return { primaryMes: null, nextMes: null };
 
-                    const recentCandidates = [];
+                    let allCandidates = [];
                     const children = chatEl.children || [];
-                    for (let i = children.length - 1; i >= 0 && recentCandidates.length < 24; i--) {
+                    const scanLimit = preferViewport ? children.length : Math.min(children.length, 32);
+                    const startIdx = Math.max(0, children.length - scanLimit);
+                    for (let i = startIdx; i < children.length; i++) {
                         const el = children[i];
                         if (el && el.classList && el.classList.contains('mes')) {
-                            recentCandidates.unshift(el);
+                            allCandidates.push(el);
                         }
                     }
-                    if (recentCandidates.length === 0 && typeof chatEl.querySelectorAll === 'function') {
+                    if (allCandidates.length === 0 && typeof chatEl.querySelectorAll === 'function') {
                         const allNested = Array.from(chatEl.querySelectorAll('.mes'));
-                        recentCandidates.push(...allNested.slice(-16));
+                        allCandidates = preferViewport ? allNested : allNested.slice(-24);
                     }
-                    if (recentCandidates.length === 0) return { primaryMes: null, nextMes: null };
+                    if (allCandidates.length === 0) return { primaryMes: null, nextMes: null };
 
-                    let validMes = recentCandidates.filter(m => {
+                    let validMes = allCandidates.filter(m => {
                         const cs = window.getComputedStyle(m);
                         if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') < 0.05) return false;
-                        const r = m.getBoundingClientRect();
+                        const r = getEffectiveMesRect(m);
                         return r.width >= 60 && r.height >= 28;
                     });
                     if (validMes.length === 0) {
-                        validMes = recentCandidates.filter(m => {
+                        validMes = allCandidates.filter(m => {
                             const cs = window.getComputedStyle(m);
                             return cs.display !== 'none' && cs.visibility !== 'hidden' && m.getAttribute('is_system') !== 'true';
                         });
@@ -2040,29 +2563,75 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
 
                     const normalChatMes = validMes.filter(m => m.getAttribute('is_system') !== 'true');
                     const pool = normalChatMes.length > 0 ? normalChatMes : validMes;
+                    const { viewTop, viewBottom, vw } = getVisibleChatViewportBounds();
 
-                    // 聚焦在最靠近底部用户输入框 (#send_form) 的末尾 4 条消息，优先选装饰完整、长度适中的消息卡（如 #230），避开超长纯文墙！
-                    const tailStart = Math.max(0, pool.length - 4);
+                    if (preferViewport) {
+                        const rayHits = countScreenRaycastHitsPerMes(viewTop, viewBottom, vw);
+                        let bestVisIdx = -1;
+                        let bestVisScore = -Infinity;
+                        for (let idx = 0; idx < pool.length; idx++) {
+                            const mes = pool[idx];
+                            const r = getEffectiveMesRect(mes);
+                            const overlap = Math.max(0, Math.min(r.bottom, viewBottom) - Math.max(r.top, viewTop));
+                            const hits = rayHits.get(mes) || 0;
+                            if (overlap < 24 && hits < 1.5) continue;
+                            const h = r.height || 260;
+                            let vScore = overlap * 2.8 + hits * 55;
+                            // 若上一条消息绝大部分已滚出屏幕顶边、仅剩不到 68px 的底边尾巴露在顶部（如图1顶边露出一线的 #504），大幅降权，绝不抢走屏幕中央的主楼层（#505）！
+                            if (r.top < viewTop - 36 && overlap < 68) {
+                                vScore -= 420;
+                            }
+                            if (h < 68) vScore -= 260;
+                            if (mes.getAttribute && mes.getAttribute('is_user') === 'false') vScore += 125;
+                            vScore += scoreMessageDecorRichness(mes) * 0.65;
+                            if (vScore >= bestVisScore) {
+                                bestVisScore = vScore;
+                                bestVisIdx = idx;
+                            }
+                        }
+                        if (bestVisIdx >= 0) {
+                            return {
+                                primaryMes: pool[bestVisIdx],
+                                nextMes: bestVisIdx + 1 < pool.length ? pool[bestVisIdx + 1] : null,
+                            };
+                        }
+                        if (lastFramedViewportMes && (Date.now() - lastFramedViewportAt) < 120000) {
+                            const snapIdx = pool.indexOf(lastFramedViewportMes);
+                            if (snapIdx >= 0) {
+                                return {
+                                    primaryMes: pool[snapIdx],
+                                    nextMes: snapIdx + 1 < pool.length ? pool[snapIdx + 1] : null,
+                                };
+                            }
+                        }
+                    }
+
+                    // 自动抓拍（或测试环境无视口交集兜底）：聚焦末尾 6 条消息，使用 getEffectiveMesRect 兼容 display:contents，优先有立绘/装饰伪元素的最新角色消息卡！
+                    const tailStart = Math.max(0, pool.length - 6);
                     let bestIdx = pool.length - 1;
                     let bestScore = -Infinity;
 
                     for (let idx = tailStart; idx < pool.length; idx++) {
                         const mes = pool[idx];
-                        const r = mes.getBoundingClientRect();
+                        const r = getEffectiveMesRect(mes);
                         const h = r.height || 260;
-                        const recencyOrder = idx - tailStart; // 越靠近底部用户输入框 #send_form 分越高
-                        let score = recencyOrder * 55;
+                        const recencyOrder = idx - tailStart;
+                        let score = recencyOrder * 65;
 
-                        if (h >= 85 && h <= 620) {
-                            score += 200; // 黄金单屏卡片高度（跳过 48px 折叠总结条，同时优先完整装饰短卡）
-                        } else if (h < 68) {
-                            score -= 220; // 排除 48px 折叠总结小横条
-                        } else if (h > 900) {
-                            score -= 180; // 超长纯文字小说楼层降权，优先选底部紧挨输入框的精致卡片
-                        }
-                        // 角色主消息卡 (is_user="false"，如 #230 周亦知) 通常承载最完整的顶栏立绘/楼层号/花边装饰，优先锁定！
-                        if (mes.getAttribute && mes.getAttribute('is_user') === 'false') {
+                        if (h < 68) {
+                            score -= 260;
+                        } else if (h >= 85 && h <= 760) {
+                            score += 130;
+                        } else if (h > 760) {
                             score += 110;
+                        }
+                        if (mes.getAttribute && mes.getAttribute('is_user') === 'false') {
+                            score += 155;
+                        }
+                        score += scoreMessageDecorRichness(mes);
+                        const overlap = Math.max(0, Math.min(r.bottom, viewBottom) - Math.max(r.top, viewTop));
+                        if (overlap >= 75) {
+                            score += 90;
                         }
                         if (score >= bestScore) {
                             bestScore = score;
@@ -2112,12 +2681,12 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                     return layer;
                 }
 
-                async function captureCurrentTavernThumbnail({ allowSyntheticIfEmpty = false } = {}) {
+                async function captureCurrentTavernThumbnail({ allowSyntheticIfEmpty = false, preferViewport = false } = {}) {
                     const chatEl = document.getElementById('chat');
                     let tempInjectedMes = null;
 
                     try {
-                        let { primaryMes, nextMes } = pickTargetMessagesForCapture();
+                        let { primaryMes, nextMes } = pickTargetMessagesForCapture({ preferViewport });
 
                         if (!primaryMes) {
                             if (!allowSyntheticIfEmpty || !chatEl) return null;
@@ -2142,17 +2711,14 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                         const OUT_W = 420;
                         const OUT_H = 420; // 1:1 正方卡片比例，把「完整装饰消息卡 + 底部用户输入框」精准居中同框定格！
 
-                        const mesRect = primaryMes.getBoundingClientRect();
-                        const mesW = Math.max(220, Math.round(mesRect.width || (vw - 20)));
-                        const padX = Math.round(Math.min(12, Math.max(8, mesW * 0.025)));
-                        const padTop = 10;
-                        let frameW = mesW + padX * 2;
-                        let frameH = Math.round(frameW * (OUT_H / OUT_W));
+                        const mesRect = getEffectiveMesRect(primaryMes);
+                        const mesW = Math.max(200, Math.round(mesRect.width || (vw - 16)));
+                        const visMesBounds = measureVisualHorizontalBounds(primaryMes, mesW);
 
-                        // 1. 检测消息框顶部/底部向外探出的装饰高度（例如甜点蕾丝系的猫耳奶油顶框 margin-top: 165px / top: -165px）
+                        // 1. 检测消息框顶部/底部真实探出边界的装饰高度（排除纯布局空 margin 与 translate(-50%,-50%) 伪偏移！）
                         const { topOutset: mesExtraTop, bottomOutset: mesExtraBottom } = measureElementVerticalOutsets(primaryMes, 240, 110);
 
-                        // 2. 优先检测底部用户输入框外层容器 (#form_sheld 或 #send_form)，把猫耳顶饰拱门、输入框胶囊与两侧图标和消息装饰卡一起精准居中同框！
+                        // 2. 检测底部用户输入框外层容器 (#form_sheld 或 #send_form) 的真实可见宽度与顶饰探出高度
                         const rawFormSheld = document.getElementById('form_sheld');
                         const rawSendForm = document.getElementById('send_form');
                         let sendFormEl = null;
@@ -2168,6 +2734,7 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                         let sendExtraTop = 0;
                         let sendExtraBottom = 0;
                         let sendFormW = mesW;
+                        let visSendBounds = { width: visMesBounds.width, centerShiftX: 0 };
                         if (sendFormEl) {
                             const sfCs = window.getComputedStyle(sendFormEl);
                             const sfRect = sendFormEl.getBoundingClientRect();
@@ -2176,21 +2743,47 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                                 const sfOutsets = measureElementVerticalOutsets(sendFormEl, 125, 36);
                                 sendExtraTop = sfOutsets.topOutset;
                                 sendExtraBottom = sfOutsets.bottomOutset;
-                                const rawSfH = Math.min(115, Math.max(44, Math.round(sfRect.height || 54)));
-                                sendFormEstH = rawSfH + Math.max(8, sendExtraTop) + sendExtraBottom;
-                                if (sfRect.width >= 180) {
-                                    sendFormW = Math.min(frameW - 8, Math.round(sfRect.width));
+                                const rawSfH = Math.min(110, Math.max(40, Math.round(sfRect.height || 50)));
+                                const sendGap = Math.max(6, sendExtraTop);
+                                sendFormEstH = rawSfH + sendGap + sendExtraBottom;
+                                if (sfRect.width >= 170) {
+                                    sendFormW = Math.round(sfRect.width);
+                                    visSendBounds = measureVisualHorizontalBounds(sendFormEl, sendFormW);
                                 }
                             }
                         }
 
-                        const rawMesH = Math.max(100, Math.round(mesRect.height || 260));
+                        // 紧贴真实可见主体宽度构图（消除窄卡片主题周围大圈背景留白，让主体美化界面占满约 88%~95% 画幅！）
+                        const subjectW = Math.max(195, Math.max(visMesBounds.width, useSendForm ? visSendBounds.width : 0));
+                        const padX = Math.round(Math.min(8, Math.max(5, subjectW * 0.018)));
+                        const padTop = 6;
+                        let frameW = subjectW + padX * 2;
+                        let frameH = Math.round(frameW * (OUT_H / OUT_W));
+                        if (useSendForm && sendFormW > frameW * 1.45) {
+                            sendFormW = Math.max(subjectW, Math.round(frameW));
+                        }
+
+                        const rawMesH = Math.max(90, Math.round(mesRect.height || 260));
+                        const { viewTop: liveViewTop, viewBottom: liveViewBottom } = getVisibleChatViewportBounds();
+                        // 当用户手动滚动屏幕把一条长楼层滚到中下部对准某个局部画面再点「抓拍当前画面」时，按用户当前滚动视口位置精准取景！
+                        const manualScrollOffsetPx = (preferViewport && !tempInjectedMes && mesRect.height > 260 && mesRect.top < liveViewTop - 64 && mesRect.bottom > liveViewTop + 80)
+                            ? Math.round(liveViewTop - mesRect.top)
+                            : 0;
+                        let manualViewportSliceH = 0;
+
                         const totalVisualMesH = mesExtraTop + rawMesH + mesExtraBottom;
                         let availForMesVisual = frameH - padTop * 2 - sendFormEstH;
 
                         let clampOpts = null;
                         const primaryTextEl = primaryMes.querySelector('.mes_text');
-                        if (primaryTextEl) {
+                        if (manualScrollOffsetPx > 0) {
+                            const visibleMesOnScreen = Math.max(150, Math.round(Math.min(mesRect.bottom, liveViewBottom) - liveViewTop));
+                            manualViewportSliceH = Math.min(Math.round(subjectW * 0.92), visibleMesOnScreen);
+                            if (manualViewportSliceH + sendFormEstH + padTop * 2 > frameH) {
+                                frameH = manualViewportSliceH + sendFormEstH + padTop * 2;
+                                frameW = Math.round(frameH * (OUT_W / OUT_H));
+                            }
+                        } else if (primaryTextEl) {
                             const textRect = primaryTextEl.getBoundingClientRect();
                             const textCs = window.getComputedStyle(primaryTextEl);
                             const fontPx = parseFloat(textCs.fontSize) || 14;
@@ -2198,26 +2791,31 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                             const textPadTop = parseFloat(textCs.paddingTop) || 0;
                             const textPadV = textPadTop + (parseFloat(textCs.paddingBottom) || 0);
 
-                            const internalChromeH = Math.max(50, rawMesH - Math.max(0, textRect.height || 0));
+                            const decorInsideTextH = measureDecorHeaderInsideMesText(primaryTextEl, Math.round(subjectW * 0.78));
+                            const outerChromeH = Math.max(44, rawMesH - Math.max(0, textRect.height || 0));
+                            const internalChromeH = outerChromeH + decorInsideTextH;
                             const fullDecorOverhead = mesExtraTop + internalChromeH + mesExtraBottom;
-                            // 当顶底装饰 + 底部用户输入框总高较大（如甜点蕾丝系大型猫耳蛋糕窗 + 猫耳输入框）时，保留 2 整行正文，让装饰元素与用户输入框在画面正中占比更大更醒目！
-                            const minKeepLines = (fullDecorOverhead + sendFormEstH > 260) ? 2 : 3;
+                            // 装饰头部越丰富，保留的正文行数越紧凑（1~3行），防止总高膨胀反过来把正方形画幅撑大导致主体卡片显小！
+                            const minKeepLines = (fullDecorOverhead + sendFormEstH > subjectW * 0.80)
+                                ? 1
+                                : ((fullDecorOverhead + sendFormEstH > subjectW * 0.52) ? 2 : 3);
                             const minKeepLinesH = Math.round(lineH * minKeepLines + textPadV);
 
+                            const maxSquareSide = Math.round(subjectW * 1.36);
                             if (availForMesVisual - fullDecorOverhead < minKeepLinesH) {
-                                availForMesVisual = fullDecorOverhead + minKeepLinesH;
+                                availForMesVisual = Math.min(
+                                    maxSquareSide - sendFormEstH - padTop * 2,
+                                    fullDecorOverhead + minKeepLinesH,
+                                );
+                                availForMesVisual = Math.max(140, availForMesVisual);
                                 frameH = availForMesVisual + sendFormEstH + padTop * 2;
                                 frameW = Math.round(frameH * (OUT_W / OUT_H));
-                                if (useSendForm && sendFormEl) {
-                                    const sfW = sendFormEl.getBoundingClientRect().width;
-                                    if (sfW >= 180) sendFormW = Math.min(frameW - 8, Math.round(sfW));
-                                }
                             }
 
                             if (totalVisualMesH > availForMesVisual + 6) {
                                 const targetTextH = Math.max(minKeepLinesH, availForMesVisual - fullDecorOverhead);
                                 const wholeLines = Math.max(minKeepLines, Math.floor((targetTextH - textPadV) / Math.max(12, lineH)));
-                                const clampTextMaxH = Math.round(wholeLines * lineH + textPadTop);
+                                const clampTextMaxH = Math.round(decorInsideTextH + wholeLines * lineH + textPadTop);
 
                                 const autoHeightAncestors = new Set();
                                 let cur = primaryTextEl.parentElement;
@@ -2536,20 +3134,56 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                             }
 
                             const cardsHolder = createXhtmlElement('div');
-                            cardsHolder.style.cssText = `position:relative;z-index:3;width:${Math.max(mesW, sendFormW)}px;min-height:${frameH - padTop * 2}px;margin:${padTop}px auto;display:flex;flex-direction:column;justify-content:center;align-items:center;overflow:visible;`;
+                            cardsHolder.style.cssText = `position:relative;z-index:3;width:${frameW - padX * 2}px;min-height:${frameH - padTop * 2}px;margin:${padTop}px auto;display:flex;flex-direction:column;justify-content:center;align-items:center;overflow:visible;`;
 
                             const clonedPrimary = await cloneSubtreeWithBudget(primaryMes, budgetState, clampOpts, false);
                             if (clonedPrimary) {
+                                const origPrimaryCs = window.getComputedStyle(primaryMes);
+                                if (origPrimaryCs && origPrimaryCs.getPropertyValue('display') === 'contents') {
+                                    const chatCs = chatEl ? window.getComputedStyle(chatEl) : null;
+                                    const parentDisp = chatCs ? chatCs.getPropertyValue('display') : '';
+                                    if (parentDisp === 'flex' || parentDisp === 'inline-flex') {
+                                        clonedPrimary.style.setProperty('display', 'flex', 'important');
+                                        clonedPrimary.style.setProperty('flex-direction', chatCs.getPropertyValue('flex-direction') || 'column', 'important');
+                                        if (chatCs.getPropertyValue('align-items')) clonedPrimary.style.setProperty('align-items', chatCs.getPropertyValue('align-items'), 'important');
+                                        if (chatCs.getPropertyValue('row-gap')) clonedPrimary.style.setProperty('row-gap', chatCs.getPropertyValue('row-gap'), 'important');
+                                    } else {
+                                        clonedPrimary.style.setProperty('display', 'block', 'important');
+                                    }
+                                }
                                 clonedPrimary.style.setProperty('box-sizing', 'border-box', 'important');
                                 clonedPrimary.style.setProperty('width', `${mesW}px`, 'important');
                                 clonedPrimary.style.setProperty('max-width', `${mesW}px`, 'important');
-                                clonedPrimary.style.setProperty('overflow', 'visible', 'important');
-                                // 关键：完整保留顶部/底部探出装饰所需的真实外边距空间（如甜点蕾丝系猫耳顶栏），绝不清零导致顶栏被削掉！
-                                clonedPrimary.style.setProperty('margin-top', `${mesExtraTop}px`, 'important');
-                                clonedPrimary.style.setProperty('margin-right', 'auto', 'important');
-                                clonedPrimary.style.setProperty('margin-bottom', `${mesExtraBottom}px`, 'important');
-                                clonedPrimary.style.setProperty('margin-left', 'auto', 'important');
-                                cardsHolder.appendChild(clonedPrimary);
+                                clonedPrimary.style.setProperty('flex-shrink', '0', 'important');
+                                if (Math.abs(visMesBounds.centerShiftX) > 2) {
+                                    clonedPrimary.style.setProperty('transform', `translateX(${-visMesBounds.centerShiftX}px)`, 'important');
+                                }
+                                if (manualScrollOffsetPx > 0 && manualViewportSliceH > 0) {
+                                    // 用户手动滚动到了长楼层的中下部：用视口裁剪窗精准框出用户眼睛正在看的这一截画面！
+                                    const sliceViewport = createXhtmlElement('div');
+                                    sliceViewport.style.cssText = `position:relative;width:${frameW - padX * 2}px;height:${manualViewportSliceH}px;overflow:hidden;display:flex;flex-direction:column;align-items:center;flex-shrink:0;`;
+                                    clonedPrimary.style.setProperty('overflow', 'visible', 'important');
+                                    clonedPrimary.style.setProperty('margin-top', `${-manualScrollOffsetPx}px`, 'important');
+                                    clonedPrimary.style.setProperty('margin-right', 'auto', 'important');
+                                    clonedPrimary.style.setProperty('margin-bottom', '0px', 'important');
+                                    clonedPrimary.style.setProperty('margin-left', 'auto', 'important');
+                                    sliceViewport.appendChild(clonedPrimary);
+                                    cardsHolder.appendChild(sliceViewport);
+                                } else {
+                                    clonedPrimary.style.setProperty('overflow', 'visible', 'important');
+                                    clonedPrimary.style.setProperty('margin-top', `${mesExtraTop}px`, 'important');
+                                    clonedPrimary.style.setProperty('margin-right', 'auto', 'important');
+                                    clonedPrimary.style.setProperty('margin-bottom', `${mesExtraBottom}px`, 'important');
+                                    clonedPrimary.style.setProperty('margin-left', 'auto', 'important');
+                                    if (mesExtraTop === 0 && totalVisualMesH > availForMesVisual + 24 && (!clampOpts || (mesExtraTop + (clampOpts.origMesHeight || 0)) > availForMesVisual + 24)) {
+                                        const topSlot = createXhtmlElement('div');
+                                        topSlot.style.cssText = `position:relative;width:${frameW - padX * 2}px;max-height:${availForMesVisual}px;overflow:hidden;display:flex;flex-direction:column;align-items:center;flex-shrink:0;`;
+                                        topSlot.appendChild(clonedPrimary);
+                                        cardsHolder.appendChild(topSlot);
+                                    } else {
+                                        cardsHolder.appendChild(clonedPrimary);
+                                    }
+                                }
 
                                 let appendedSendForm = false;
                                 if (useSendForm && sendFormEl) {
@@ -2561,11 +3195,12 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                                         clonedSend.style.setProperty('bottom', 'auto', 'important');
                                         clonedSend.style.setProperty('left', 'auto', 'important');
                                         clonedSend.style.setProperty('right', 'auto', 'important');
-                                        clonedSend.style.setProperty('transform', 'none', 'important');
+                                        clonedSend.style.setProperty('transform', Math.abs(visSendBounds.centerShiftX) > 2 ? `translateX(${-visSendBounds.centerShiftX}px)` : 'none', 'important');
                                         clonedSend.style.setProperty('box-sizing', 'border-box', 'important');
                                         clonedSend.style.setProperty('width', `${sendFormW}px`, 'important');
                                         clonedSend.style.setProperty('max-width', `${sendFormW}px`, 'important');
-                                        clonedSend.style.setProperty('margin-top', `${Math.max(8, sendExtraTop)}px`, 'important');
+                                        clonedSend.style.setProperty('flex-shrink', '0', 'important');
+                                        clonedSend.style.setProperty('margin-top', `${Math.max(6, sendExtraTop)}px`, 'important');
                                         clonedSend.style.setProperty('margin-right', 'auto', 'important');
                                         clonedSend.style.setProperty('margin-bottom', `${sendExtraBottom}px`, 'important');
                                         clonedSend.style.setProperty('margin-left', 'auto', 'important');
@@ -2611,8 +3246,8 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                                         ffRe.lastIndex = 0;
                                         while ((fm = ffRe.exec(rawCss)) !== null) {
                                             const block = fm[0];
-                                            if (block.length <= 115 * 1024 && /url\(\s*['"]?data:/i.test(block) && !/url\(\s*['"]?https?:/i.test(block)) {
-                                                if (fontCssAcc.length + block.length <= 185 * 1024) {
+                                            if (block.length <= 380 * 1024 && /url\(\s*['"]?data:/i.test(block) && !/url\(\s*['"]?https?:/i.test(block)) {
+                                                if (fontCssAcc.length + block.length <= 460 * 1024) {
                                                     fontCssAcc += block + '\n';
                                                 }
                                             }
@@ -5740,7 +6375,7 @@ html[data-tm-chat-font-lock="1"] body #chat .mes .mes_text span:not([class*="fa-
                     popupContent.className = 'tm-preview-dialog';
 
                     const heading = document.createElement('h4');
-                    heading.textContent = `🖼️ 预览图 · ${displayName}`;
+                    heading.textContent = `🖼️ 预览图 · ${displayName} (v1.0.1)`;
                     const stage = document.createElement('div');
                     stage.className = 'tm-preview-stage';
                     const statusHint = document.createElement('p');
@@ -5820,8 +6455,8 @@ html[data-tm-chat-font-lock="1"] body #chat .mes .mes_text span:not([class*="fa-
                                 originalSelect.dispatchEvent(new Event('change'));
                                 await new Promise(r => setTimeout(r, 1100));
                             }
-                            const hasRealChatMes = Boolean(pickTargetMessagesForCapture().primaryMes);
-                            const snap = await captureCurrentTavernThumbnail({ allowSyntheticIfEmpty: true });
+                            const hasRealChatMes = Boolean(pickTargetMessagesForCapture({ preferViewport: true }).primaryMes);
+                            const snap = await captureCurrentTavernThumbnail({ allowSyntheticIfEmpty: true, preferViewport: true });
                             if (!snap) {
                                 toastr.error(hasRealChatMes
                                     ? '当前浏览器内核拦截了画面生成，建议使用右侧「📋 粘贴截图」或「🖼️ 上传本地图」。'
@@ -5835,7 +6470,9 @@ html[data-tm-chat-font-lock="1"] body #chat .mes .mes_text span:not([class*="fa-
                             await updatePreviewIndicatorsInPlace(themeName, snap);
                             await renderDialogState();
                             const kb = Math.max(1, Math.round(snap.size / 102.4) / 10);
-                            toastr.success(`已抓拍当前酒馆画面（${kb} KB）！`);
+                            const nowTime = new Date().toTimeString().slice(0, 8);
+                            statusHint.textContent = `已更新本地预览图（${kb} KB · 更新于 ${nowTime}，不耗流量）`;
+                            toastr.success(`已按当前屏幕位置重新抓拍（${kb} KB）！`);
                         } finally {
                             captureBtn.disabled = false;
                         }
@@ -5911,7 +6548,7 @@ html[data-tm-chat-font-lock="1"] body #chat .mes .mes_text span:not([class*="fa-
                     popupContent.className = 'tm-preview-settings-dialog';
                     popupContent.innerHTML = `
                         <div class="day-night-profile-heading">
-                            <h4>⚙️ 预览图与自动抓拍设置</h4>
+                            <h4>⚙️ 预览图与自动抓拍设置 · v1.0.1</h4>
                             <label class="day-night-auto-toggle" title="切换到没有预览图的主题时，自动生成约 10KB 的本地缩略图">
                                 <span>自动抓拍</span>
                                 <input type="checkbox" id="tm-auto-capture-checkbox" aria-label="开启使用后自动抓拍预览图">
