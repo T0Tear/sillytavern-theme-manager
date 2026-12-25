@@ -1,9 +1,9 @@
 {
   "name": "Theme Manager",
-  "display_name": "美化管理助手",
-  "author": "icedream（基于 inkfoxxxx 的原作二次开发）",
-  "version": "2.6.1",
-  "description": "主题管理器增强版（秒级移动分类文件夹 + 批量导入免刷新即点即用 + 聊天消息正文字号锁定与字形视觉大小自动补偿 + 防误切护盾 + 6色/12色自动色系 + 界面防透底）。",
+  "display_name": "美化批量管理器（懒人三改）",
+  "author": "懒人三改",
+  "version": "1.0.0",
+  "description": "美化批量管理器（懒人三改）v1.0.0：支持 1:1 预览图画廊、输入框居中装饰抓拍、6色/12色智能色系分组、单主题秒级移动分类、批量导入免刷新即用、聊天正文字号锁定与界面防透底。",
   "requires": [],
   "js": "script.js",
   "css": "style.css"

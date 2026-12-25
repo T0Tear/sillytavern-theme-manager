@@ -1075,7 +1075,7 @@
 
 /* ======== END: 最终优化样式 ======== */
 
-/* ======== v2.5.9 新增：预览卡片右上角 🔗 绑定背景按键、按色系分组切换栏（6色/12色）与防透底开关样式 ======== */
+/* ======== 三改新增：预览卡片右上角 🔗 绑定背景按键、按色系分组切换栏（6色/12色）与防透底开关样式 ======== */
 .theme-gallery-quick-actions button.link-bg-btn.linked {
     border-color: color-mix(in srgb, var(--SmartThemeQuoteColor, #4a90e2) 85%, #fff) !important;
     background: color-mix(in srgb, var(--SmartThemeQuoteColor, #4a90e2) 55%, rgba(16, 18, 24, 0.78)) !important;
@@ -1235,7 +1235,7 @@
     opacity: 0.68;
 }
 
-/* ======== v2.6.0 新增：列表模式防误触按钮触控区加固 + 单主题「📁 移动到分类」选择器弹窗样式 ======== */
+/* ======== 三改新增：列表模式防误触按钮触控区加固 + 单主题「📁 移动到分类」选择器弹窗样式 ======== */
 .theme-list > .theme-item {
     cursor: default;
     gap: 6px;
@@ -1333,7 +1333,7 @@
     font-weight: bold;
 }
 
-/* ======== v2.6.1 新增：🔤 聊天正文字号固定高亮与设置面板样式 ======== */
+/* ======== 三改新增：🔤 聊天正文字号固定高亮与设置面板样式 ======== */
 .tm-current-action-btn.is-active-fontlock {
     border-color: color-mix(in srgb, var(--SmartThemeQuoteColor, #4a90e2) 72%, rgba(255, 255, 255, 0.35)) !important;
     background: color-mix(in srgb, var(--SmartThemeQuoteColor, #4a90e2) 22%, rgba(128, 128, 128, 0.12)) !important;

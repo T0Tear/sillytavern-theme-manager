@@ -7,7 +7,7 @@
         const saveAsButton = document.querySelector('#ui-preset-save-button');
 
         if (originalSelect && updateButton && saveAsButton && window.SillyTavern?.getContext && !document.querySelector('#theme-manager-panel')) {
-            console.log("Theme Manager (v2.6.1 Instant Folder Move, Live Batch Import & Chat Body Font Lock): 初始化...");
+            console.log("美化批量管理器（懒人三改） v1.0.0: 初始化...");
             clearInterval(initInterval);
 
             try {
@@ -243,7 +243,7 @@
                     hasInitializedThemeList = true;
                 };
 
-                // ===================== v2.5+ 新增：安全标签改名、全量绑定联动迁移、孤儿数据自愈、离线预览与静默抓拍 =====================
+                // ===================== 三改新增：安全标签改名、全量绑定联动迁移、孤儿数据自愈、离线预览与静默抓拍 =====================
                 const resolvedThemePaletteCache = new Map();
                 let autoCaptureTimer = null;
                 let isCapturingPreview = false;
@@ -885,7 +885,7 @@
                     }, 380);
                 }
 
-                // ===================== v2.5.9 新增 1：OKLCH 彩度显著度「主题 + 绑定背景图」整体色系识别引擎（支持 6色 / 12色 一键秒切） =====================
+                // ===================== 三改新增 1：OKLCH 彩度显著度「主题 + 绑定背景图」整体色系识别引擎（支持 6色 / 12色 一键秒切） =====================
                 const COLOR_12_DEFS = [
                     { id: '粉色', label: '粉色', dot: '#f48fb1', g6: '粉红系' },
                     { id: '红色', label: '红色', dot: '#e55353', g6: '粉红系' },
@@ -1230,7 +1230,7 @@
                     return VALID_COLOR_12_SET.has(c12) ? c12 : '灰色';
                 }
 
-                // ===================== v2.5.9 新增 2：🛡️ 界面防透底护眼模式（自动消除其他抽屉/扩展菜单透明透出聊天主页文字） =====================
+                // ===================== 三改新增 2：🛡️ 界面防透底护眼模式（自动消除其他抽屉/扩展菜单透明透出聊天主页文字） =====================
                 function injectAndSyncOpaquePanelShield(enabled) {
                     const rootEl = document.documentElement;
                     if (!rootEl || !document.body) return;
@@ -1289,7 +1289,7 @@
                         styleEl = document.createElement('style');
                         styleEl.id = 'tm-opaque-panels-style';
                         styleEl.textContent = `
-/* 美化管理助手：界面防透底护眼模式（仅作用于打开的设置抽屉、背景面板、左下角扩展菜单与弹窗，完全不影响聊天主页 #chat） */
+/* 美化批量管理器（懒人三改）：界面防透底护眼模式（仅作用于打开的设置抽屉、背景面板、左下角扩展菜单与弹窗，完全不影响聊天主页 #chat） */
 html[data-tm-opaque-panels="1"] body #top-settings-holder .drawer-content.openDrawer,
 html[data-tm-opaque-panels="1"] body #left-nav-panel.openDrawer,
 html[data-tm-opaque-panels="1"] body #right-nav-panel.openDrawer,
@@ -4225,7 +4225,7 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                     }
                 }
 
-                // ===================== v2.6.0 新增：移动端防误触切主题护盾 + 单主题/批量可视化「移动到分类文件夹」 =====================
+                // ===================== 三改新增：移动端防误触切主题护盾 + 单主题/批量可视化「移动到分类文件夹」 =====================
                 let suppressThemeSwitchUntil = 0;
                 let lastPanelScrollAt = 0;
                 const activeTouchGesture = {
@@ -4334,7 +4334,7 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                 }
                 installAntiMisclickGuards();
 
-                // ===================== v2.6.1 新增 A：原生酒馆无刷新即时生效引擎（解决批量导入与移动改名后不刷新点不动的问题） =====================
+                // ===================== 三改新增 A：原生酒馆无刷新即时生效引擎（解决批量导入与移动改名后不刷新点不动的问题） =====================
                 const sessionLiveThemes = new Map(); // 当前会话内新导入/刚改名的完整主题对象（LRU 上限 64，零开机内存）
                 const SESSION_LIVE_MAX = 64;
                 let powerUserModulePromise = null;
@@ -4499,7 +4499,7 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                     return true;
                 }
 
-                // ===================== v2.6.1 新增 B：0.03秒乐观瞬移 + 后台静默队列同步（35秒空闲自动释放临时缓存，连续移动 0 等待！） =====================
+                // ===================== 三改新增 B：0.03秒乐观瞬移 + 后台静默队列同步（35秒空闲自动释放临时缓存，连续移动 0 等待！） =====================
                 const ephemeralServerThemesMap = new Map();
                 let ephemeralFetchPromise = null;
                 let ephemeralClearTimer = null;
@@ -4661,7 +4661,7 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                     return true;
                 }
 
-                // ===================== v2.6.1 新增 C：🔤 聊天消息正文字号固定 + 真实字形墨迹高度补偿（仅管 .mes_text，绝不改输入框与菜单！） =====================
+                // ===================== 三改新增 C：🔤 聊天消息正文字号固定 + 真实字形墨迹高度补偿（仅管 .mes_text，绝不改输入框与菜单！） =====================
                 let glyphMeasureCanvas = null;
                 let baselineSansInkHeight = 0;
                 const fontCompRatioCache = new Map();
@@ -4766,7 +4766,7 @@ html[data-tm-opaque-panels="1"] body .swal2-popup {
                         styleEl = document.createElement('style');
                         styleEl.id = 'tm-chat-font-lock-style';
                         styleEl.textContent = `
-/* 美化管理助手：聊天消息正文字号固定（严格仅作用于 #chat .mes .mes_text 聊天消息正文，绝不修改底部打字框与界面菜单！） */
+/* 美化批量管理器（懒人三改）：聊天消息正文字号固定（严格仅作用于 #chat .mes .mes_text 聊天消息正文，绝不修改底部打字框与界面菜单！） */
 html[data-tm-chat-font-lock="1"] body #chat .mes .mes_text,
 html[data-tm-chat-font-lock="1"] body #chat .mes .mes_block .mes_text,
 html[data-tm-chat-font-lock="1"] body #chat .mes .mes_text p,
